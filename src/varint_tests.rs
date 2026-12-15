@@ -211,6 +211,24 @@ mod tests {
     }
 
     #[test]
+    fn test_read_varint_overflow_is_invalid_data_not_eof() {
+        // 300 is a complete two-byte varint, but it does not fit in
+        // a u8. That is invalid data, not an unexpected EOF.
+        let encoded = 300_u64.encode_var_vec();
+        assert_eq!(
+            encoded.as_slice().read_varint::<u8>().unwrap_err().kind(),
+            std::io::ErrorKind::InvalidData
+        );
+
+        // A truncated varint really is an unexpected EOF.
+        let truncated = [0xAC_u8];
+        assert_eq!(
+            truncated.as_slice().read_varint::<u64>().unwrap_err().kind(),
+            std::io::ErrorKind::UnexpectedEof
+        );
+    }
+
+    #[test]
     fn test_decode_var_too_big() {
         assert_eq!(u8::decode_var(&0x1FF_u64.encode_var_vec()), None, "u8");
         assert_eq!(u16::decode_var(&0x1FFFF_u64.encode_var_vec()), None, "u16");
