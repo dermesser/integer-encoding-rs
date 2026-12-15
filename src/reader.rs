@@ -17,7 +17,8 @@ pub trait VarIntReader {
     /// Returns either the decoded integer, or an error.
     ///
     /// In general, this always reads a whole varint. If the encoded varint's value is bigger
-    /// than the valid value range of `VI`, then the value is truncated.
+    /// than the valid value range of `VI`, then an [`io::Error`] with
+    /// [`io::ErrorKind::InvalidData`] is returned.
     ///
     /// On EOF, an [`io::Error`] with [`io::ErrorKind::UnexpectedEof`] is returned.
     fn read_varint<VI: VarInt>(&mut self) -> Result<VI>;
@@ -59,8 +60,17 @@ impl VarIntProcessor {
     fn finished(&self) -> bool {
         self.i > 0 && (self.buf[self.i - 1] & MSB == 0)
     }
-    fn decode<VI: VarInt>(&self) -> Option<VI> {
-        Some(VI::decode_var(&self.buf[0..self.i])?.0)
+    fn decode<VI: VarInt>(&self) -> Result<VI> {
+        match VI::decode_var(&self.buf[0..self.i]) {
+            Some((value, _)) => Ok(value),
+            // A complete varint that does not decode overflowed the
+            // target type; only an incomplete varint means EOF.
+            None if self.finished() => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Varint value out of range",
+            )),
+            None => Err(io::Error::new(io::ErrorKind::UnexpectedEof, "Reached EOF")),
+        }
     }
 }
 
@@ -86,7 +96,6 @@ impl<AR: AsyncRead + Unpin> VarIntAsyncReader for AR {
         }
 
         p.decode()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "Reached EOF"))
     }
 }
 
@@ -110,7 +119,6 @@ impl<R: Read> VarIntReader for R {
         }
 
         p.decode()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "Reached EOF"))
     }
 }
 
